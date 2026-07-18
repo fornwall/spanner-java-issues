@@ -2,6 +2,41 @@
 
 Template project for reproducing [Spanner Java client](https://github.com/googleapis/java-spanner) issues, using the [Spanner emulator](https://cloud.google.com/spanner/docs/emulator) started via Testcontainers.
 
+## This branch: P0-3 — inline-begin read-only transaction permanently poisoned
+
+Reproducer for SPANNER-JAVA-REVIEW P0-3, fixed by
+[fornwall/google-cloud-java#3](https://github.com/fornwall/google-cloud-java/pull/3).
+
+A multi-use read-only transaction using `Options.BeginTransactionOption.INLINE` sends the
+`BeginTransaction` inlined with its first statement. If that first statement fails before a
+transaction id is returned (e.g. invalid SQL), the transaction object is permanently poisoned:
+every subsequent statement rethrows the stale error of the first statement, even though no
+transaction was ever started on the backend. The default EXPLICIT begin mode recovers from a
+failed begin by simply retrying it on the next statement.
+
+The test `inlineBeginReadOnlyTransactionIsNotPoisonedByFailedFirstStatement` in
+[`SpannerEmulatorTest`](src/test/java/demo/SpannerEmulatorTest.java) runs a failing query
+(`SELECT BadColumn FROM Singers`) as the first statement of an inline-begin read-only
+transaction, and then asserts that a valid query on the same transaction succeeds.
+
+### Results
+
+Against `google-cloud-java` **main** (2f915ab1a98) the test **fails** — the second, valid query
+(`SELECT COUNT(*) FROM Singers`) throws the first statement's stale error:
+
+```
+com.google.cloud.spanner.SpannerException: INVALID_ARGUMENT: io.grpc.StatusRuntimeException:
+INVALID_ARGUMENT: Unrecognized name: BadColumn [at 1:8]
+SELECT BadColumn FROM Singers
+       ^ - Statement: 'SELECT BadColumn FROM Singers'
+```
+
+Against the fix branch `fix/p0-3-readonly-inline-begin-poisoned` the test **passes** (see below).
+
+To reproduce, point `googleCloudJavaCheckout` in `build.gradle.kts` at a checkout of
+https://github.com/fornwall/google-cloud-java on the respective branch, then run
+`./gradlew installLocalSpannerClient test` for each branch.
+
 The client library itself is built from a **local checkout of [google-cloud-java](https://github.com/googleapis/google-cloud-java)** (typically your own fork), so client code changes can be tested directly.
 
 ## Requirements
